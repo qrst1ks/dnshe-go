@@ -166,6 +166,15 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Cloudflare.APIToken = current.Cloudflare.APIToken
 	}
 	next.Normalize()
+	// 命令来源等价于在本机执行任意 shell，只允许通过直接编辑配置文件启用。
+	// 否则任何能向本服务发请求的页面（含跨站表单）都能把服务变成命令执行入口。
+	if next.IPv6.Source == "cmd" && current.IPv6.Source != "cmd" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":  false,
+			"msg": "IPv6 命令来源不能通过 Web UI 切换，请直接编辑配置文件后重启服务",
+		})
+		return
+	}
 	if problems := validateConfig(next); len(problems) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": strings.Join(problems, "；"), "problems": problems})
 		return
