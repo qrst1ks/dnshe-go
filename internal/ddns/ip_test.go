@@ -2,7 +2,10 @@ package ddns
 
 import (
 	"context"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -105,5 +108,50 @@ func TestMaskIP(t *testing.T) {
 		if got := maskIP(input); got != want {
 			t.Errorf("maskIP(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestIsPublicIPv6(t *testing.T) {
+	cases := map[string]bool{
+		"2409:8a30:58a0:b2e0::1": true,  // 公网
+		"2406:da14:19e3:5d00::1": true,  // 公网
+		"fd07:b51a:cc66:1::3":    false, // ULA，IsGlobalUnicast 也会返回 true
+		"fc00::1":                false, // ULA
+		"fe80::1":                false, // 链路本地
+		"::1":                    false, // 回环
+		"ff02::1":                false, // 组播
+		"192.168.1.1":            false, // IPv4
+	}
+	for input, want := range cases {
+		if got := isPublicIPv6(net.ParseIP(input)); got != want {
+			t.Errorf("isPublicIPv6(%q) = %v, want %v", input, got, want)
+		}
+	}
+	if isPublicIPv6(nil) {
+		t.Error("isPublicIPv6(nil) 应为 false")
+	}
+}
+
+// 环境里配了代理时，关闭 use_proxy 的客户端仍应直连。
+func TestIPClientIgnoresProxyWhenDisabled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("2001:db8::42\n"))
+	}))
+	defer server.Close()
+
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+
+	resp, err := ipv6HTTPClient(false).Get(server.URL)
+	if err != nil {
+		t.Fatalf("关闭代理时应直连成功，实际报错: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ExtractIPv6(string(body)); got != "2001:db8::42" {
+		t.Fatalf("body 解析 = %q", got)
 	}
 }

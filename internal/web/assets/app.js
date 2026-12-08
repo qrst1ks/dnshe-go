@@ -417,6 +417,7 @@
         loadInterfaces(ipv6.interface || "");
         $("ipv6-command").value = ipv6.command || "";
         setChips("ipv6-urls", ipv6.urls || []);
+        $("ipv6-use-proxy").checked = !!ipv6.use_proxy;
 
         updateProviderUI();
         hideAlert();
@@ -451,7 +452,8 @@
             source: $("ipv6-source").value,
             urls: chipValues("ipv6-urls"),
             interface: $("ipv6-interface").value,
-            command: $("ipv6-command").value.trim()
+            command: $("ipv6-command").value.trim(),
+            use_proxy: $("ipv6-use-proxy").checked
           }
         };
       }

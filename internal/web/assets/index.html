@@ -380,6 +380,20 @@
                 <span>按顺序尝试，返回内容中需要包含公网 IPv6 地址。</span>
               </div>
             </div>
+            <div class="field">
+              <div class="field-head">
+                <label for="ipv6-use-proxy">探测时走系统代理</label>
+                <label class="switch" title="探测时走系统代理">
+                  <input id="ipv6-use-proxy" type="checkbox">
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                  <span class="sr-only">探测时走系统代理</span>
+                </label>
+              </div>
+              <div class="hint">
+                <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+                <span>默认直连。开启后请求会经过 HTTP(S)_PROXY，取到的是代理出口地址，通常不是本机地址。</span>
+              </div>
+            </div>
           </div>
 
           <div class="source-panel" data-panel="interface" hidden>

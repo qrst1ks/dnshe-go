@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -24,7 +25,7 @@ func ResolveIPv6(ctx context.Context, cfg config.IPConfig) (string, error) {
 	cfg.Normalize()
 	switch cfg.Source {
 	case "url":
-		return resolveFromURLs(ctx, cfg.URLs)
+		return resolveFromURLs(ctx, cfg.URLs, cfg.UseProxy)
 	case "interface":
 		return resolveFromInterface(cfg.Interface)
 	case "cmd":
@@ -34,11 +35,11 @@ func ResolveIPv6(ctx context.Context, cfg config.IPConfig) (string, error) {
 	}
 }
 
-func resolveFromURLs(ctx context.Context, urls []string) (string, error) {
+func resolveFromURLs(ctx context.Context, urls []string, useProxy bool) (string, error) {
 	if len(urls) == 0 {
 		return "", errors.New("no IP URL configured")
 	}
-	client := ipv6HTTPClient()
+	client := ipv6HTTPClient(useProxy)
 	var lastErr error
 	for _, endpoint := range urls {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -101,20 +102,18 @@ func resolveFromInterface(name string) (string, error) {
 		}
 		for _, addr := range addrs {
 			ip := ipFromAddr(addr)
-			if ip == nil || !ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast() {
+			if !isPublicIPv6(ip) {
 				continue
 			}
-			if ip.To4() == nil {
-				candidates = append(candidates, ip.String())
-			}
+			candidates = append(candidates, ip.String())
 		}
 	}
 
 	if len(candidates) == 0 {
 		if name != "" {
-			return "", fmt.Errorf("no IPv6 address found on interface %s", name)
+			return "", fmt.Errorf("interface %s 上没有可用的公网 IPv6 地址（已排除 ULA 与链路本地地址）", name)
 		}
-		return "", errors.New("no IPv6 address found on active interfaces")
+		return "", errors.New("没有找到可用的公网 IPv6 地址（已排除 ULA 与链路本地地址）")
 	}
 
 	// 开启隐私扩展（SLAAC temporary）的机器上，网卡会同时挂多个地址并周期性轮换，
@@ -245,27 +244,58 @@ func ipFromAddr(addr net.Addr) net.IP {
 	}
 }
 
+// isPublicIPv6 判断地址能否在公网路由。
+// 注意 net.IP.IsGlobalUnicast 对 ULA（fc00::/7）也返回 true，
+// 只用它会选中内网地址，把一条不可路由的记录写进 DNS。
+func isPublicIPv6(ip net.IP) bool {
+	if ip == nil || ip.To4() != nil {
+		return false
+	}
+	if !ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast() || ip.IsLoopback() || ip.IsMulticast() {
+		return false
+	}
+	if ip.IsPrivate() {
+		return false
+	}
+	return true
+}
+
 var (
-	ipHTTPClientOnce sync.Once
-	ipHTTPClient     *http.Client
+	directClientOnce  sync.Once
+	directClient      *http.Client
+	proxiedClientOnce sync.Once
+	proxiedClient     *http.Client
 )
 
-func ipv6HTTPClient() *http.Client {
-	ipHTTPClientOnce.Do(func() {
-		dialer := &net.Dialer{Timeout: 10 * time.Second}
-		ipHTTPClient = &http.Client{
-			Timeout: 20 * time.Second,
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				DialContext:           dialIPv6Preferred(dialer),
-				TLSHandshakeTimeout:   10 * time.Second,
-				ResponseHeaderTimeout: 15 * time.Second,
-				IdleConnTimeout:       90 * time.Second,
-				MaxIdleConns:          4,
-			},
-		}
+// ipv6HTTPClient 返回 IP 探测用的 HTTP 客户端。
+// useProxy 为 false 时完全不走代理：探测的意义就是拿到本机出口地址，
+// 走代理只会得到代理节点的地址。
+func ipv6HTTPClient(useProxy bool) *http.Client {
+	if useProxy {
+		proxiedClientOnce.Do(func() {
+			proxiedClient = newIPClient(http.ProxyFromEnvironment)
+		})
+		return proxiedClient
+	}
+	directClientOnce.Do(func() {
+		directClient = newIPClient(nil)
 	})
-	return ipHTTPClient
+	return directClient
+}
+
+func newIPClient(proxy func(*http.Request) (*url.URL, error)) *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	return &http.Client{
+		Timeout: 20 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 proxy,
+			DialContext:           dialIPv6Preferred(dialer),
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 15 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          4,
+		},
+	}
 }
 
 // dialIPv6Preferred 优先用 IPv6 出口拨号，确保查询服务返回的是本机 IPv6 地址。

@@ -103,8 +103,17 @@ func main() {
 		effective = time.Duration(store.Get().IntervalSeconds) * time.Second
 	}
 	logger.Addf("INFO", "dnshe-go started, config=%s, interval=%s", store.Path(), effective)
-	if store.Get().IPv6.Source == "cmd" {
+	startupCfg := store.Get()
+	if startupCfg.IPv6.Source == "cmd" {
 		logger.Addf("WARN", "IPv6 source is 'cmd': the command in %s runs on every sync", store.Path())
+	}
+	if startupCfg.IPv6.Source == "url" {
+		switch {
+		case startupCfg.IPv6.UseProxy:
+			logger.Addf("WARN", "ipv6.use_proxy 已开启：探测会经过代理，拿到的很可能是代理出口地址而不是本机地址")
+		case proxyEnvConfigured():
+			logger.Addf("INFO", "检测到代理环境变量，但 IP 探测按配置直连（ipv6.use_proxy=false）")
+		}
 	}
 	syncer.RunLoop(ctx, intervalOverride)
 }
@@ -145,6 +154,16 @@ func displayListen(addr string) string {
 
 func launchedByDoubleClick() bool {
 	return len(os.Args) == 1
+}
+
+// proxyEnvConfigured 判断进程环境里是否配置了代理。
+func proxyEnvConfigured() bool {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		if strings.TrimSpace(os.Getenv(key)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func openBrowser(url string) error {

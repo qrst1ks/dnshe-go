@@ -59,6 +59,7 @@ type publicIPConfig struct {
 	URLs      []string `json:"urls"`
 	Interface string   `json:"interface"`
 	Command   string   `json:"command"`
+	UseProxy  bool     `json:"use_proxy"`
 }
 
 type netInterfaceInfo struct {
@@ -384,6 +385,7 @@ func makePublicConfig(cfg config.Config) publicConfig {
 			URLs:      cfg.IPv6.URLs,
 			Interface: cfg.IPv6.Interface,
 			Command:   cfg.IPv6.Command,
+			UseProxy:  cfg.IPv6.UseProxy,
 		},
 	}
 }
