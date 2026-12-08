@@ -41,20 +41,23 @@ func postConfig(t *testing.T, srv *Server, cfg config.Config) *httptest.Response
 	return rec
 }
 
-// 命令来源不接受 HTTP 写入：否则任意能发请求的页面都能让本机执行 shell。
-func TestHandleConfigRejectsCommandSource(t *testing.T) {
+// CSRF 防护到位后，命令来源允许通过 Web UI 设置（UI 侧要求显式确认）。
+func TestHandleConfigAllowsCommandSource(t *testing.T) {
 	srv, store := newTestServer(t)
 
 	cfg := config.Default()
 	cfg.IPv6.Source = "cmd"
-	cfg.IPv6.Command = "touch /tmp/should-not-run"
+	cfg.IPv6.Command = "echo 2001:db8::5"
+	cfg.Cloudflare.Enable = true
+	cfg.Cloudflare.APIToken = "real-token-value"
+	cfg.Cloudflare.Domains = []string{"a.example.com"}
 
 	rec := postConfig(t, srv, cfg)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := store.Get().IPv6.Source; got == "cmd" {
-		t.Fatalf("cmd source should not be saved, got %q", got)
+	if got := store.Get().IPv6.Source; got != "cmd" {
+		t.Fatalf("source = %q, want cmd", got)
 	}
 }
 

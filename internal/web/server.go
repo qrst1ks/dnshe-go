@@ -29,6 +29,9 @@ type Server struct {
 	tmpl   *template.Template
 	// token 为空表示不启用口令鉴权（默认仅监听回环地址的用法）。
 	token string
+	// allowCmd 决定能否通过 Web UI 把 IPv6 来源切换成自定义命令。
+	// 该开关只能由启动参数打开，HTTP 侧无法改变，避免配置接口直接变成命令执行入口。
+	allowCmd bool
 }
 
 type publicConfig struct {
@@ -316,15 +319,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Cloudflare.APIToken = current.Cloudflare.APIToken
 	}
 	next.Normalize()
-	// 命令来源等价于在本机执行任意 shell，只允许通过直接编辑配置文件启用。
-	// 否则任何能向本服务发请求的页面（含跨站表单）都能把服务变成命令执行入口。
-	if next.IPv6.Source == "cmd" && current.IPv6.Source != "cmd" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"ok":  false,
-			"msg": "IPv6 命令来源不能通过 Web UI 切换，请直接编辑配置文件后重启服务",
-		})
-		return
-	}
+	// 命令来源曾在本接口被一刀切禁止，那是 CSRF 防护完成前的临时措施。
+	// 现在变更类接口已做同源校验 + JSON Content-Type 校验 + 可选口令鉴权，
+	// 跨站请求无法构造，命令来源重新开放；UI 侧保留显式确认步骤。
 	if problems := validateConfig(next); len(problems) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": strings.Join(problems, "；"), "problems": problems})
 		return

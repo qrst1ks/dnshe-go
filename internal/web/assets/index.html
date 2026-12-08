@@ -426,6 +426,20 @@
                 <span>程序会执行命令，并从输出中提取第一个公网 IPv6 地址。</span>
               </div>
             </div>
+            <div class="field">
+              <div class="field-head">
+                <label for="ipv6-cmd-confirm">我确认在本机执行该命令</label>
+                <label class="switch" title="确认在本机执行该命令">
+                  <input id="ipv6-cmd-confirm" type="checkbox">
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                  <span class="sr-only">确认在本机执行该命令</span>
+                </label>
+              </div>
+              <div class="hint">
+                <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+                <span>命令会在本机以服务进程权限运行。仅在确认命令内容可信时开启。</span>
+              </div>
+            </div>
           </div>
 
           <div class="source-current">

@@ -471,7 +471,10 @@
           if (cfg.cloudflare.domains.length === 0) problems.push("请为 Cloudflare 添加至少一个域名");
         }
         if (cfg.ipv6.source === "url" && cfg.ipv6.urls.length === 0) problems.push("URL 来源至少需要一个接口地址");
-        if (cfg.ipv6.source === "cmd" && !cfg.ipv6.command) problems.push("命令来源需要填写执行命令");
+        if (cfg.ipv6.source === "cmd") {
+          if (!cfg.ipv6.command) problems.push("命令来源需要填写执行命令");
+          if (!$("ipv6-cmd-confirm").checked) problems.push("请先勾选「我确认在本机执行该命令」");
+        }
         return problems;
       }
 
