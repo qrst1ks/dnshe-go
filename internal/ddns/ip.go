@@ -7,8 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -16,8 +16,6 @@ import (
 
 	"github.com/qrst1ks/dnshe-go/internal/config"
 )
-
-var ipv6CandidateReg = regexp.MustCompile(`([0-9A-Fa-f:.]{2,})`)
 
 func ResolveIPv6(ctx context.Context, cfg config.IPConfig) (string, error) {
 	cfg.Normalize()
@@ -138,14 +136,46 @@ func resolveFromCommand(ctx context.Context, command string) (string, error) {
 	return ip, nil
 }
 
+// ExtractIPv6 从任意文本里提取第一个可用的公网 IPv6 地址。
+// 命令和 URL 的返回往往带标点（例如 "your ip is 2001:db8::42."），
+// 因此按「非地址字符」切分后再逐个尝试，而不是直接用正则吞一段字符。
 func ExtractIPv6(text string) string {
-	for _, candidate := range ipv6CandidateReg.FindAllString(text, -1) {
-		ip := net.ParseIP(candidate)
-		if ip != nil && ip.To4() == nil {
-			return ip.String()
+	for _, candidate := range ipv6Candidates(text) {
+		addr, err := netip.ParseAddr(candidate)
+		if err != nil {
+			continue
 		}
+		addr = addr.Unmap()
+		// 记录里放 link-local、回环或组播地址没有意义，一律跳过。
+		if !addr.Is6() || addr.IsLinkLocalUnicast() || addr.IsLoopback() || addr.IsMulticast() {
+			continue
+		}
+		return addr.String()
 	}
 	return ""
+}
+
+// ipv6Candidates 按非地址字符切分文本，并对每个片段做有限度的标点清理。
+// 地址只可能由 0-9a-fA-F 和 : . 组成，其余字符都可以当作分隔符。
+func ipv6Candidates(text string) []string {
+	fields := strings.FieldsFunc(text, func(r rune) bool {
+		switch {
+		case r >= '0' && r <= '9':
+			return false
+		case r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+			return false
+		case r == ':', r == '.':
+			return false
+		default:
+			return true
+		}
+	})
+	out := make([]string, 0, len(fields)*3)
+	for _, field := range fields {
+		// 原样、去掉句尾句点、去掉两端多余的冒号，三种形态都试一遍。
+		out = append(out, field, strings.TrimRight(field, "."), strings.Trim(field, ":"))
+	}
+	return out
 }
 
 func ipFromAddr(addr net.Addr) net.IP {
@@ -211,20 +241,25 @@ func networkForAddr(addr string) string {
 	return "tcp6"
 }
 
+// maskIP 用于日志脱敏。IPv6 保留前两段，IPv4 保留前两段。
+// 用 netip 先规范化再切分，避免压缩形式（2408:8207::1）按 ":" 切分后
+// 段数不足而把完整地址原样打印出来。
 func maskIP(ip string) string {
+	ip = strings.TrimSpace(ip)
 	if ip == "" {
 		return "-"
 	}
-	if strings.Contains(ip, ":") {
-		parts := strings.Split(ip, ":")
-		if len(parts) > 4 {
-			return strings.Join(parts[:2], ":") + ":****:" + parts[len(parts)-1]
-		}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
 		return ip
 	}
-	parts := strings.Split(ip, ".")
-	if len(parts) == 4 {
-		return parts[0] + "." + parts[1] + ".***.***"
+	if addr.Is4() {
+		b := addr.As4()
+		return fmt.Sprintf("%d.%d.***.***", b[0], b[1])
 	}
-	return ip
+	groups := strings.Split(addr.String(), ":")
+	if len(groups) >= 2 && groups[0] != "" {
+		return groups[0] + ":" + groups[1] + ":****"
+	}
+	return "****"
 }

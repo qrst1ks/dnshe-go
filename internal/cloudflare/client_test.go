@@ -38,7 +38,7 @@ func TestEnsureRecordUpdatesChangedRecord(t *testing.T) {
 				"id": "record-1", "type": "AAAA", "name": "home.example.com",
 				"content": "2001:db8::1", "ttl": 600, "proxied": false,
 			}})
-		case r.Method == http.MethodPut && r.URL.Path == "/zones/zone-1/dns_records/record-1":
+		case r.Method == http.MethodPatch && r.URL.Path == "/zones/zone-1/dns_records/record-1":
 			updateCalled = true
 			var payload map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -47,8 +47,12 @@ func TestEnsureRecordUpdatesChangedRecord(t *testing.T) {
 			if payload["content"] != "2001:db8::2" {
 				t.Fatalf("content = %#v", payload["content"])
 			}
-			if payload["proxied"] != false {
-				t.Fatalf("proxied = %#v", payload["proxied"])
+			// 增量更新：不能把 proxied 重新发一遍，否则等于替用户改了开关。
+			if _, ok := payload["proxied"]; ok {
+				t.Fatalf("payload should not carry proxied: %#v", payload)
+			}
+			if _, ok := payload["type"]; ok {
+				t.Fatalf("payload should not carry type: %#v", payload)
 			}
 			writeResult(w, map[string]any{"id": "record-1"})
 		default:

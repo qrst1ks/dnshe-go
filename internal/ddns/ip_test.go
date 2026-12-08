@@ -57,3 +57,53 @@ func TestDialIPv6PreferredConnectsToIPv4Literal(t *testing.T) {
 	}
 	_ = conn.Close()
 }
+
+func TestExtractIPv6HandlesPunctuation(t *testing.T) {
+	cases := map[string]string{
+		"your ip is 2001:db8::42.":           "2001:db8::42",
+		"addr=2001:db8::42;":                 "2001:db8::42",
+		"[2001:db8::42]:443":                 "2001:db8::42",
+		"2001:db8::42\n":                     "2001:db8::42",
+		"IPv6: 2408:8207:1234:5678::1 (eth)": "2408:8207:1234:5678::1",
+	}
+	for input, want := range cases {
+		if got := ExtractIPv6(input); got != want {
+			t.Errorf("ExtractIPv6(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestExtractIPv6SkipsUnusableAddresses(t *testing.T) {
+	cases := []string{
+		"fe80::1",            // link-local 不能写进 DNS
+		"::1",                // 回环
+		"ff02::1",            // 组播
+		"::ffff:192.168.1.2", // v4-mapped
+		"192.0.2.10",         // IPv4
+	}
+	for _, input := range cases {
+		if got := ExtractIPv6(input); got != "" {
+			t.Errorf("ExtractIPv6(%q) = %q, want empty", input, got)
+		}
+	}
+	// 文本里同时有 link-local 和公网地址时，应取公网那个。
+	if got := ExtractIPv6("fe80::1 then 2001:db8::9"); got != "2001:db8::9" {
+		t.Errorf("got %q, want 2001:db8::9", got)
+	}
+}
+
+func TestMaskIP(t *testing.T) {
+	cases := map[string]string{
+		"":                                 "-",
+		"2408:8207::1":                     "2408:8207:****",
+		"2408:8207:1234:5678:abcd:ef01::9": "2408:8207:****",
+		"2001:db8:0:0:0:0:0:1":             "2001:db8:****",
+		"1.2.3.4":                          "1.2.***.***",
+		"not-an-ip":                        "not-an-ip",
+	}
+	for input, want := range cases {
+		if got := maskIP(input); got != want {
+			t.Errorf("maskIP(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

@@ -135,17 +135,18 @@ func (c *Client) findRecord(ctx context.Context, zoneID string, domain string, r
 	return record{}, false, nil
 }
 
+// updateRecord 只提交会变的字段。Cloudflare 的 PUT 是覆盖语义，未提交的
+// comment / tags / priority 会被清空，因此这里用 PATCH 做增量更新。
 func (c *Client) updateRecord(ctx context.Context, zoneID string, existing record, ip string, ttl int) error {
 	payload := map[string]any{
-		"type":    existing.Type,
-		"name":    existing.Name,
 		"content": ip,
-		"ttl":     cloudflareTTL(ttl),
-		"proxied": existing.Proxied,
+	}
+	if ttl > 0 {
+		payload["ttl"] = cloudflareTTL(ttl)
 	}
 	path := "/zones/" + url.PathEscape(zoneID) + "/dns_records/" + url.PathEscape(existing.ID)
 	var updated record
-	return c.do(ctx, http.MethodPut, path, payload, &updated)
+	return c.do(ctx, http.MethodPatch, path, payload, &updated)
 }
 
 func (c *Client) createRecord(ctx context.Context, zoneID string, domain string, recordType string, ip string, ttl int) (record, error) {
