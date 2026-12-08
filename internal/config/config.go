@@ -48,9 +48,6 @@ type IPConfig struct {
 	URLs      []string `json:"urls"`
 	Interface string   `json:"interface"`
 	Command   string   `json:"command"`
-	// UseProxy 控制 URL 探测是否走系统代理。默认 false：探测的目的是拿到
-	// 本机出口地址，走代理只会拿到代理节点的地址。
-	UseProxy bool `json:"use_proxy,omitempty"`
 }
 
 type Store struct {

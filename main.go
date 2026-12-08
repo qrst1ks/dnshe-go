@@ -146,30 +146,11 @@ func launchedByDoubleClick() bool {
 	return len(os.Args) == 1
 }
 
-// logConfigHints 针对几种容易出错的配置组合给出提示。
+// logConfigHints 针对容易出错的配置给出提示。
 func logConfigHints(logger *logbuf.Buffer, cfg config.Config, configPath string) {
 	if cfg.IPv6.Source == "cmd" {
 		logger.Addf("WARN", "IPv6 source is 'cmd': the command in %s runs on every sync", configPath)
 	}
-	if cfg.IPv6.Source != "url" {
-		return
-	}
-	switch {
-	case cfg.IPv6.UseProxy:
-		logger.Addf("WARN", "ipv6.use_proxy 已开启：探测会经过代理，拿到的很可能是代理出口地址而不是本机地址")
-	case proxyEnvConfigured():
-		logger.Addf("INFO", "检测到代理环境变量，但 IP 探测按配置直连（ipv6.use_proxy=false）")
-	}
-}
-
-// proxyEnvConfigured 判断进程环境里是否配置了代理。
-func proxyEnvConfigured() bool {
-	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
-		if strings.TrimSpace(os.Getenv(key)) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 func openBrowser(url string) error {

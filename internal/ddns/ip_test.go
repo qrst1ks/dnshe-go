@@ -132,8 +132,8 @@ func TestIsPublicIPv6(t *testing.T) {
 	}
 }
 
-// 环境里配了代理时，关闭 use_proxy 的客户端仍应直连。
-func TestIPClientIgnoresProxyWhenDisabled(t *testing.T) {
+// 环境里配了代理时，IP 探测客户端仍应直连。
+func TestIPClientIgnoresProxyEnv(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("2001:db8::42\n"))
 	}))
@@ -142,9 +142,9 @@ func TestIPClientIgnoresProxyWhenDisabled(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 
-	resp, err := ipv6HTTPClient(false).Get(server.URL)
+	resp, err := ipv6HTTPClient().Get(server.URL)
 	if err != nil {
-		t.Fatalf("关闭代理时应直连成功，实际报错: %v", err)
+		t.Fatalf("IP 探测应直连成功，实际报错: %v", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)

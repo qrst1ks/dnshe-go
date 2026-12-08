@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -25,7 +24,7 @@ func ResolveIPv6(ctx context.Context, cfg config.IPConfig) (string, error) {
 	cfg.Normalize()
 	switch cfg.Source {
 	case "url":
-		return resolveFromURLs(ctx, cfg.URLs, cfg.UseProxy)
+		return resolveFromURLs(ctx, cfg.URLs)
 	case "interface":
 		return resolveFromInterface(cfg.Interface)
 	case "cmd":
@@ -35,11 +34,11 @@ func ResolveIPv6(ctx context.Context, cfg config.IPConfig) (string, error) {
 	}
 }
 
-func resolveFromURLs(ctx context.Context, urls []string, useProxy bool) (string, error) {
+func resolveFromURLs(ctx context.Context, urls []string) (string, error) {
 	if len(urls) == 0 {
 		return "", errors.New("no IP URL configured")
 	}
-	client := ipv6HTTPClient(useProxy)
+	client := ipv6HTTPClient()
 	var lastErr error
 	for _, endpoint := range urls {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -261,41 +260,28 @@ func isPublicIPv6(ip net.IP) bool {
 }
 
 var (
-	directClientOnce  sync.Once
-	directClient      *http.Client
-	proxiedClientOnce sync.Once
-	proxiedClient     *http.Client
+	ipHTTPClientOnce sync.Once
+	ipHTTPClient     *http.Client
 )
 
-// ipv6HTTPClient 返回 IP 探测用的 HTTP 客户端。
-// useProxy 为 false 时完全不走代理：探测的意义就是拿到本机出口地址，
-// 走代理只会得到代理节点的地址。
-func ipv6HTTPClient(useProxy bool) *http.Client {
-	if useProxy {
-		proxiedClientOnce.Do(func() {
-			proxiedClient = newIPClient(http.ProxyFromEnvironment)
-		})
-		return proxiedClient
-	}
-	directClientOnce.Do(func() {
-		directClient = newIPClient(nil)
+// ipv6HTTPClient 是 IP 探测专用客户端，固定直连：HTTP_PROXY 不应影响
+// “本机出口地址”的探测结果，走代理只会拿到代理节点的地址。
+func ipv6HTTPClient() *http.Client {
+	ipHTTPClientOnce.Do(func() {
+		dialer := &net.Dialer{Timeout: 10 * time.Second}
+		ipHTTPClient = &http.Client{
+			Timeout: 20 * time.Second,
+			Transport: &http.Transport{
+				Proxy:                 nil,
+				DialContext:           dialIPv6Preferred(dialer),
+				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 15 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+				MaxIdleConns:          4,
+			},
+		}
 	})
-	return directClient
-}
-
-func newIPClient(proxy func(*http.Request) (*url.URL, error)) *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	return &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			Proxy:                 proxy,
-			DialContext:           dialIPv6Preferred(dialer),
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 15 * time.Second,
-			IdleConnTimeout:       90 * time.Second,
-			MaxIdleConns:          4,
-		},
-	}
+	return ipHTTPClient
 }
 
 // dialIPv6Preferred 优先用 IPv6 出口拨号，确保查询服务返回的是本机 IPv6 地址。
