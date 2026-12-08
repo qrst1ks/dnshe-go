@@ -4,7 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -38,10 +38,14 @@ func main() {
 		return
 	}
 
+	// 统一用 slog 输出到标准输出；内存环形缓冲另外由 logbuf 维护，供 Web UI 展示。
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
 	logger := logbuf.New(200)
 	store, err := config.NewStore(*configPath)
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		slog.Error("load config failed", "path", *configPath, "err", err)
+		os.Exit(1)
 	}
 	syncer := ddns.NewSyncer(store, logger)
 

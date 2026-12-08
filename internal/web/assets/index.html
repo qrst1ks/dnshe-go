@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="dnshe-go IPv6 DDNS 控制台，同时管理 DNSHE 与 Cloudflare 的 AAAA 记录。">
+  <title>{{.Title}}</title>
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem("dnshe-go-theme");
+        var dark = !window.matchMedia || !window.matchMedia("(prefers-color-scheme: light)").matches;
+        document.documentElement.setAttribute("data-theme", stored === "light" || stored === "dark" ? stored : (dark ? "dark" : "light"));
+      } catch (err) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3 4.5 7.5v9L12 21l7.5-4.5v-9L12 3Z"></path>
+      <path d="M12 15.2V9.2"></path>
+      <path d="m9.4 11.6 2.6-2.5 2.6 2.5"></path>
+    </symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"></circle>
+      <path d="M3 12h18"></path>
+      <path d="M12 3a14.5 14.5 0 0 1 0 18a14.5 14.5 0 0 1 0-18Z"></path>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M17.4 19a4.4 4.4 0 0 0 .3-8.78A6.5 6.5 0 0 0 5.3 12.1 3.6 3.6 0 0 0 6.6 19h10.8Z"></path>
+    </symbol>
+    <symbol id="i-dns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="7" rx="2"></rect>
+      <rect x="3" y="13" width="18" height="7" rx="2"></rect>
+      <path d="M7 7.5h.01M7 16.5h.01"></path>
+    </symbol>
+    <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m10.5 13.5 3-3"></path>
+      <path d="M8.5 16.5 7 18a3.54 3.54 0 0 1-5-5l3-3a3.54 3.54 0 0 1 5 0"></path>
+      <path d="M15.5 7.5 17 6a3.54 3.54 0 0 1 5 5l-3 3a3.54 3.54 0 0 1-5 0"></path>
+    </symbol>
+    <symbol id="i-nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="13" rx="2"></rect>
+      <path d="M8 21h8M12 17v4"></path>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+      <path d="m7 9 3 3-3 3"></path>
+      <path d="M13 15h4"></path>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 11a8 8 0 0 0-13.6-5.4L4 8"></path>
+      <path d="M4 4v4h4"></path>
+      <path d="M4 13a8 8 0 0 0 13.6 5.4L20 16"></path>
+      <path d="M20 20v-4h-4"></path>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5Z"></path>
+    </symbol>
+    <symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"></path>
+      <path d="M17 21v-8H7v8M7 3v5h8"></path>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="4"></circle>
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"></path>
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path>
+    </symbol>
+    <symbol id="i-github" viewBox="0 0 16 16" fill="currentColor">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.37.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="9" width="12" height="12" rx="2"></rect>
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="m6 6 12 12M18 6 6 18"></path>
+    </symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"></path>
+      <circle cx="12" cy="12" r="2.5"></circle>
+    </symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 3l18 18"></path>
+      <path d="M10.6 6.1A10.8 10.8 0 0 1 12 6c6.5 0 10 6 10 6a17.4 17.4 0 0 1-3.2 3.8"></path>
+      <path d="M6.1 7.3A17 17 0 0 0 2 12s3.5 6 10 6a10.9 10.9 0 0 0 4.2-.8"></path>
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path>
+    </symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10.3 3.9 1.9 18a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path>
+      <path d="M12 9v4M12 17h.01"></path>
+    </symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"></circle>
+      <path d="M12 11v5M12 8h.01"></path>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m4.5 12.5 5 5 10-11"></path>
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m9 6 6 6-6 6"></path>
+    </symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <path d="M8 6h13M8 12h13M8 18h13"></path>
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"></path>
+    </symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/" aria-label="dnshe-go 控制台首页">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg></span>
+        <span class="brand-text">
+          <strong>dnshe-go</strong>
+          <span>IPv6 DDNS 控制台</span>
+        </span>
+      </a>
+      <div class="topbar-right">
+        <span class="sync-pill is-idle" id="sync-pill"><span class="dot"></span><span id="sync-pill-text">连接中</span></span>
+        <div class="topbar-actions">
+          <a class="icon-btn github-top" href="https://github.com/qrst1ks/dnshe-go" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库" title="GitHub">
+            <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
+          </a>
+          <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换主题" title="切换主题">
+            <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+            <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          </button>
+          <button class="icon-btn" id="open-logs" type="button" aria-label="打开运行日志" title="运行日志">
+            <svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>
+          </button>
+          <button class="btn optional" id="refresh" type="button" title="刷新状态">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            <span class="btn-label">刷新</span>
+          </button>
+          <button class="btn optional" id="run" type="button" title="立即同步">
+            <svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg>
+            <span class="btn-label">立即同步</span>
+          </button>
+          <button class="btn primary" id="save" type="button" title="保存配置（Ctrl / Cmd + S）">
+            <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>
+            <span class="btn-label">保存配置</span>
+            <span class="btn-dot" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="alert" id="alert" role="alert" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+      <div class="alert-body">
+        <strong>配置还不完整</strong>
+        <ul id="alert-list"></ul>
+      </div>
+      <button class="icon-btn small" id="alert-close" type="button" aria-label="关闭提示">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+
+    <section class="hero" id="hero" aria-label="运行状态">
+      <div class="hero-top">
+        <span class="eyebrow"><span class="live-dot" id="live-dot"></span><span id="state">正在连接</span></span>
+        <div class="hero-badges" id="provider-summary"></div>
+      </div>
+      <div class="ip-block">
+        <div class="ip-label">当前公网 IPv6</div>
+        <div class="ip-row">
+          <div class="ip-value" id="ipv6">--</div>
+          <button class="copy-btn" id="copy-ip" type="button" title="复制 IPv6 地址" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <span class="copy-text">复制</span>
+            <span class="copy-done">已复制</span>
+          </button>
+        </div>
+        <div class="hero-detail" id="state-detail">正在读取运行状态…</div>
+      </div>
+      <div class="hero-stats">
+        <div class="stat">
+          <span class="stat-label">上次同步</span>
+          <strong id="last-run">--</strong>
+          <span class="stat-sub" id="last-run-abs">尚未同步</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">同步耗时</span>
+          <strong id="duration">--</strong>
+          <span class="stat-sub">最近一次</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">启用域名</span>
+          <strong id="domain-count">0</strong>
+          <span class="stat-sub" id="domain-summary">未启用服务商</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">同步间隔</span>
+          <strong id="interval-display">--</strong>
+          <span class="stat-sub" id="ttl-display">--</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="section-head">
+      <div>
+        <h2>DNS 服务商</h2>
+        <p>两个服务商相互独立，可以单独启用，也可以同时运行</p>
+      </div>
+      <span class="section-meta" id="provider-count">未启用</span>
+    </div>
+
+    <div class="provider-grid">
+      <section class="card provider-card dnshe" id="dnshe-card">
+        <div class="provider-head">
+          <div class="provider-id">
+            <span class="provider-logo"><img src="/assets/dnshe.png?v=1" alt="" decoding="async"></span>
+            <div>
+              <h2>DNSHE</h2>
+              <p>更新已有子域名的 AAAA 记录</p>
+            </div>
+          </div>
+          <div class="provider-head-right">
+            <span class="status-pill is-off" id="dnshe-state"><span class="dot"></span>已停用</span>
+            <label class="switch" title="启用 DNSHE">
+              <input id="dnshe-enable" type="checkbox">
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="sr-only">启用 DNSHE</span>
+            </label>
+          </div>
+        </div>
+        <div class="provider-body">
+          <div class="form-row">
+            <div class="field">
+              <div class="field-head">
+                <label for="dnshe-api-key">API Key</label>
+                <span class="mini-tag" data-secret-tag="dnshe-api-key">未设置</span>
+              </div>
+              <div class="input-wrap">
+                <input id="dnshe-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="请输入 DNSHE API Key">
+                <button class="reveal" id="toggle-dnshe-key" data-reveal-for="dnshe-api-key" type="button" aria-label="显示完整密钥" title="显示完整密钥">
+                  <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <div class="field-head">
+                <label for="dnshe-api-secret">API Secret</label>
+                <span class="mini-tag" data-secret-tag="dnshe-api-secret">未设置</span>
+              </div>
+              <div class="input-wrap">
+                <input id="dnshe-api-secret" type="password" autocomplete="off" spellcheck="false" placeholder="请输入 DNSHE API Secret">
+                <button class="reveal" id="toggle-dnshe-secret" data-reveal-for="dnshe-api-secret" type="button" aria-label="显示完整密钥" title="显示完整密钥">
+                  <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <details class="advanced">
+            <summary>
+              <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+              高级设置 · API 地址
+            </summary>
+            <div class="field">
+              <label for="dnshe-api-base-url">API Base URL</label>
+              <input id="dnshe-api-base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api005.dnshe.com/index.php?m=domain_hub">
+            </div>
+          </details>
+          <div class="field">
+            <div class="field-head">
+              <label>域名</label>
+              <span class="counter" id="dnshe-domain-count">0 个</span>
+            </div>
+            <div class="chips" id="dnshe-domains" data-counter="dnshe-domain-count" data-counter-unit="个">
+              <input class="chip-entry" type="text" autocomplete="off" spellcheck="false" placeholder="输入域名，回车添加">
+            </div>
+            <div class="hint">
+              <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+              <span>需要先在 DNSHE 创建子域名与 AAAA 记录，本程序只更新已有记录。</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card provider-card cloudflare" id="cloudflare-card">
+        <div class="provider-head">
+          <div class="provider-id">
+            <span class="provider-logo"><img src="/assets/cloudflare.png?v=1" alt="" decoding="async"></span>
+            <div>
+              <h2>Cloudflare</h2>
+              <p>自动更新或创建 AAAA 记录</p>
+            </div>
+          </div>
+          <div class="provider-head-right">
+            <span class="status-pill is-off" id="cloudflare-state"><span class="dot"></span>已停用</span>
+            <label class="switch" title="启用 Cloudflare">
+              <input id="cloudflare-enable" type="checkbox">
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="sr-only">启用 Cloudflare</span>
+            </label>
+          </div>
+        </div>
+        <div class="provider-body">
+          <div class="field">
+            <div class="field-head">
+              <label for="cloudflare-api-token">API Token</label>
+              <span class="mini-tag" data-secret-tag="cloudflare-api-token">未设置</span>
+            </div>
+            <div class="input-wrap">
+              <input id="cloudflare-api-token" type="password" autocomplete="off" spellcheck="false" placeholder="请输入 Cloudflare API Token">
+              <button class="reveal" id="toggle-cloudflare-token" data-reveal-for="cloudflare-api-token" type="button" aria-label="显示完整密钥" title="显示完整密钥">
+                <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+              </button>
+            </div>
+          </div>
+          <details class="advanced">
+            <summary>
+              <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+              高级设置 · API 地址
+            </summary>
+            <div class="field">
+              <label for="cloudflare-api-base-url">API Base URL</label>
+              <input id="cloudflare-api-base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.cloudflare.com/client/v4">
+            </div>
+          </details>
+          <div class="field">
+            <div class="field-head">
+              <label>域名</label>
+              <span class="counter" id="cloudflare-domain-count">0 个</span>
+            </div>
+            <div class="chips" id="cloudflare-domains" data-counter="cloudflare-domain-count" data-counter-unit="个">
+              <input class="chip-entry" type="text" autocomplete="off" spellcheck="false" placeholder="输入域名，回车添加">
+            </div>
+            <div class="hint">
+              <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+              <span>Token 需要 Zone:Read 与 DNS:Edit 权限；记录不存在时会自动创建。</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="lower-grid">
+      <section class="card">
+        <div class="panel-head">
+          <div>
+            <h2>IPv6 地址来源</h2>
+            <p>每轮同步会读取一次公网 IPv6，再更新所有启用域名</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="segmented" role="tablist" aria-label="IPv6 来源">
+            <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-source="url">
+              <svg class="icon" aria-hidden="true"><use href="#i-link"></use></svg>URL 接口
+            </button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-source="interface">
+              <svg class="icon" aria-hidden="true"><use href="#i-nic"></use></svg>本机网卡
+            </button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-source="cmd">
+              <svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>自定义命令
+            </button>
+          </div>
+          <input id="ipv6-source" type="hidden" value="url">
+
+          <div class="source-panel" data-panel="url">
+            <div class="field">
+              <div class="field-head">
+                <label>查询接口</label>
+                <span class="counter" id="url-count">0 条</span>
+              </div>
+              <div class="chips" id="ipv6-urls" data-counter="url-count" data-counter-unit="条">
+                <input class="chip-entry" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴接口地址，回车添加">
+              </div>
+              <div class="hint">
+                <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                <span>按顺序尝试，返回内容中需要包含公网 IPv6 地址。</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="source-panel" data-panel="interface" hidden>
+            <div class="field">
+              <label for="ipv6-interface">选择网卡</label>
+              <div class="interface-row">
+                <div class="select-wrap">
+                  <select id="ipv6-interface">
+                    <option value="">自动选择有公网 IPv6 的网卡</option>
+                  </select>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                </div>
+                <button class="icon-btn" id="refresh-interfaces" type="button" aria-label="重新检测网卡" title="重新检测网卡">
+                  <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+                </button>
+              </div>
+              <div class="hint">
+                <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                <span>自动模式会选择第一个可用的全局 IPv6 地址。</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="source-panel" data-panel="cmd" hidden>
+            <div class="field">
+              <label for="ipv6-command">执行命令</label>
+              <input class="mono-input" id="ipv6-command" type="text" autocomplete="off" spellcheck="false" placeholder="ip -6 addr show scope global">
+              <div class="hint">
+                <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                <span>程序会执行命令，并从输出中提取第一个公网 IPv6 地址。</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="source-current">
+            <span class="source-current-icon"><svg class="icon" aria-hidden="true"><use href="#i-globe"></use></svg></span>
+            <div class="source-current-copy">
+              <span>当前解析地址</span>
+              <strong id="source-current-ip">--</strong>
+            </div>
+            <span class="source-current-mode" id="source-current-mode">URL 接口</span>
+          </div>
+          <div class="source-facts">
+            <span><span class="dot"></span>每轮同步重新读取</span>
+            <span><span class="dot"></span>公网 IPv6 自动校验</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="panel-head">
+          <div>
+            <h2>同步设置</h2>
+            <p>控制检查频率与记录 TTL</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="setting-block">
+            <div class="field">
+              <div class="field-head">
+                <label for="interval">同步间隔</label>
+                <span class="counter">建议不低于 1 分钟</span>
+              </div>
+              <div class="input-suffix">
+                <input id="interval" type="number" min="10" step="1" inputmode="numeric">
+                <span>秒</span>
+              </div>
+              <div class="preset-row" aria-label="同步间隔快捷选项">
+                <button class="preset" type="button" data-target="interval" data-value="60">1 分钟</button>
+                <button class="preset" type="button" data-target="interval" data-value="300">5 分钟</button>
+                <button class="preset" type="button" data-target="interval" data-value="900">15 分钟</button>
+                <button class="preset" type="button" data-target="interval" data-value="3600">1 小时</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-block">
+            <div class="field">
+              <div class="field-head">
+                <label for="ttl">记录 TTL</label>
+                <span class="counter">单位：秒</span>
+              </div>
+              <div class="input-suffix">
+                <input id="ttl" type="number" min="1" step="1" inputmode="numeric">
+                <span>秒</span>
+              </div>
+              <div class="preset-row" aria-label="TTL 快捷选项">
+                <button class="preset" type="button" data-target="ttl" data-value="600">10 分钟</button>
+                <button class="preset" type="button" data-target="ttl" data-value="1800">30 分钟</button>
+                <button class="preset" type="button" data-target="ttl" data-value="3600">1 小时</button>
+              </div>
+            </div>
+          </div>
+          <div class="sync-note">
+            <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+            <span>保存配置后会立即触发一次同步；修改未保存时，“立即同步”仍使用已保存的配置。</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card results-card">
+      <div class="results-head">
+        <div>
+          <h2>最近同步结果</h2>
+          <p>每个域名的最新处理状态</p>
+        </div>
+        <div class="filters" role="tablist" aria-label="筛选同步结果">
+          <button class="filter active" type="button" role="tab" aria-selected="true" data-filter="all">全部 <span id="count-all">0</span></button>
+          <button class="filter" type="button" role="tab" aria-selected="false" data-filter="success">成功 <span id="count-success">0</span></button>
+          <button class="filter" type="button" role="tab" aria-selected="false" data-filter="failed">失败 <span id="count-failed">0</span></button>
+        </div>
+      </div>
+      <div class="results-list" id="results"></div>
+    </section>
+
+    <footer class="footer">
+      <div class="footer-left">
+        <svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg>
+        <span>dnshe-go · IPv6 AAAA DDNS</span>
+        <span class="config-path" id="config-path" title="配置文件路径">--</span>
+      </div>
+      <div class="footer-right">
+        <a class="footer-link" href="https://github.com/qrst1ks/dnshe-go" target="_blank" rel="noopener noreferrer">
+          <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>GitHub
+        </a>
+      </div>
+    </footer>
+  </main>
+
+  <div class="drawer-backdrop" id="logs-backdrop"></div>
+  <aside class="drawer" id="logs-drawer" aria-hidden="true" aria-label="运行日志">
+    <div class="drawer-head">
+      <div>
+        <h2>运行日志</h2>
+        <p><span id="log-count">0</span> 条记录 · 实时刷新</p>
+      </div>
+      <div class="drawer-actions">
+        <button class="btn" id="clear-logs" type="button">清空</button>
+        <button class="icon-btn" id="close-logs" type="button" aria-label="关闭日志">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div class="term" id="logs"></div>
+  </aside>
+
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

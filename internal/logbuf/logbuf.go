@@ -1,7 +1,10 @@
 package logbuf
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,6 +28,8 @@ func New(limit int) *Buffer {
 	return &Buffer{limit: limit}
 }
 
+// Addf 写入一条日志：既进内存环形缓冲供 Web UI 展示，也交给 slog 输出到标准输出。
+// 级别沿用调用方的字符串（INFO/WARN/ERROR），避免改动所有调用点。
 func (b *Buffer) Addf(level, format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	entry := Entry{
@@ -40,7 +45,20 @@ func (b *Buffer) Addf(level, format string, args ...any) {
 	}
 	b.mu.Unlock()
 
-	fmt.Printf("[%s] [%s] %s\n", entry.Time, entry.Level, entry.Message)
+	slog.Log(context.Background(), slogLevel(level), message)
+}
+
+func slogLevel(level string) slog.Level {
+	switch strings.ToUpper(strings.TrimSpace(level)) {
+	case "ERROR", "FATAL":
+		return slog.LevelError
+	case "WARN", "WARNING":
+		return slog.LevelWarn
+	case "DEBUG":
+		return slog.LevelDebug
+	default:
+		return slog.LevelInfo
+	}
 }
 
 func (b *Buffer) List() []Entry {

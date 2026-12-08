@@ -66,12 +66,18 @@ func NewServer(listen string, store *config.Store, syncer *ddns.Syncer, logs *lo
 		store:  store,
 		syncer: syncer,
 		logs:   logs,
-		tmpl:   template.Must(template.New("index").Parse(indexHTML)),
+		tmpl:   template.Must(template.ParseFS(webAssets, "assets/index.html")),
 	}
 	mux := http.NewServeMux()
 	assets := http.FileServer(http.FS(webAssets))
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		// 图片按内容寻址、可以长缓存；css/js 跟随二进制版本变化，
+		// 缓存太久会在升级后拿到旧前端，所以只做短缓存。
+		if strings.HasSuffix(r.URL.Path, ".png") {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		assets.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/", s.handleIndex)
@@ -81,6 +87,7 @@ func NewServer(listen string, store *config.Store, syncer *ddns.Syncer, logs *lo
 	mux.HandleFunc("/api/interfaces", s.handleInterfaces)
 	mux.HandleFunc("/api/run", s.handleRun)
 	mux.HandleFunc("/api/logs/clear", s.handleClearLogs)
+	mux.HandleFunc("/healthz", s.handleHealth)
 	s.Server = http.Server{
 		Addr:              listen,
 		Handler:           mux,
@@ -109,7 +116,23 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.tmpl.Execute(w, map[string]any{"Title": "dnshe-go"})
+	_ = s.tmpl.ExecuteTemplate(w, "index.html", map[string]any{"Title": "dnshe-go"})
+}
+
+// handleHealth 是给容器编排用的存活探针：进程能响应即视为存活，
+// 同步失败不应触发容器重启，所以这里不返回 5xx，只把状态带在响应体里。
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "msg": "method not allowed"})
+		return
+	}
+	status := s.syncer.Snapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"running":           status.Running,
+		"last_run_ended_at": status.LastRunEndedAt,
+		"last_error":        status.LastError,
+	})
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {

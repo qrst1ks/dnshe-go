@@ -1,0 +1,11 @@
+.git
+.github
+.gitignore
+data
+dist
+build
+bin
+*.md
+.DS_Store
+dnshe-go
+*.tmp
