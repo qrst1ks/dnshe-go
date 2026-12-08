@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qrst1ks/dnshe-go/internal/config"
@@ -158,17 +159,56 @@ func ipFromAddr(addr net.Addr) net.IP {
 	}
 }
 
+var (
+	ipHTTPClientOnce sync.Once
+	ipHTTPClient     *http.Client
+)
+
 func ipv6HTTPClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	return &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "tcp6", addr)
+	ipHTTPClientOnce.Do(func() {
+		dialer := &net.Dialer{Timeout: 10 * time.Second}
+		ipHTTPClient = &http.Client{
+			Timeout: 20 * time.Second,
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				DialContext:           dialIPv6Preferred(dialer),
+				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 15 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+				MaxIdleConns:          4,
 			},
-		},
+		}
+	})
+	return ipHTTPClient
+}
+
+// dialIPv6Preferred 优先用 IPv6 出口拨号，确保查询服务返回的是本机 IPv6 地址。
+// 目标是 IPv4 字面量时只能用 tcp：走 HTTP 代理时这一跳连的是代理（如 127.0.0.1:7890），
+// 强制 tcp6 会直接报 "no suitable address found"，导致探测必然失败。
+// 域名解析不出 IPv6（本机无 IPv6 出口）时同样回退到 tcp，由代理负责访问目标。
+func dialIPv6Preferred(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, _, addr string) (net.Conn, error) {
+		if networkForAddr(addr) == "tcp" {
+			return dialer.DialContext(ctx, "tcp", addr)
+		}
+		conn, err := dialer.DialContext(ctx, "tcp6", addr)
+		if err == nil {
+			return conn, nil
+		}
+		return dialer.DialContext(ctx, "tcp", addr)
 	}
+}
+
+// networkForAddr 判断拨号地址应使用的网络类型。
+func networkForAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+		return "tcp"
+	}
+	return "tcp6"
 }
 
 func maskIP(ip string) string {
