@@ -17,7 +17,10 @@ RUN mkdir -p /data && chown -R app:app /app /data
 USER app
 EXPOSE 9999
 # 存活探针只看进程能否响应，同步失败不应导致容器被重启。
+# 必须清掉代理变量：busybox 的 wget 不认 NO_PROXY，容器配了 HTTP_PROXY 时
+# 会把对 127.0.0.1 的探针也发给代理，导致一直 unhealthy。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-9999}/healthz" || exit 1
+  CMD sh -c 'env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY \
+    wget -q -O /dev/null "http://127.0.0.1:${PORT:-9999}/healthz"' || exit 1
 ENTRYPOINT ["dnshe-go"]
 CMD ["-l", "127.0.0.1:9999", "-c", "/data/config.json"]
