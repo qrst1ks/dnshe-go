@@ -28,7 +28,7 @@ func main() {
 	versionFlag := flag.Bool("v", false, "print version")
 	configPath := flag.String("c", defaultConfigPath(), "config file path")
 	listen := flag.String("l", defaultListen(), "listen address")
-	intervalOverride := flag.Int("f", 0, "override update frequency in seconds")
+	intervalOverrideSeconds := flag.Int("f", 0, "override update frequency in seconds")
 	noWeb := flag.Bool("noweb", false, "disable web server")
 	once := flag.Bool("once", false, "run sync once and exit")
 	flag.Parse()
@@ -80,16 +80,21 @@ func main() {
 		}()
 	}
 
-	interval := time.Duration(store.Get().IntervalSeconds) * time.Second
-	if *intervalOverride > 0 {
-		interval = time.Duration(*intervalOverride) * time.Second
-	}
-	if interval <= 0 {
-		interval = 5 * time.Minute
+	// 0 表示不覆盖，由同步循环每轮从配置读取，这样 Web UI 改间隔能立即生效。
+	var intervalOverride time.Duration
+	if *intervalOverrideSeconds > 0 {
+		intervalOverride = time.Duration(*intervalOverrideSeconds) * time.Second
 	}
 
-	logger.Addf("INFO", "dnshe-go started, config=%s, interval=%s", store.Path(), interval)
-	syncer.RunLoop(ctx, interval)
+	effective := intervalOverride
+	if effective <= 0 {
+		effective = time.Duration(store.Get().IntervalSeconds) * time.Second
+	}
+	logger.Addf("INFO", "dnshe-go started, config=%s, interval=%s", store.Path(), effective)
+	if store.Get().IPv6.Source == "cmd" {
+		logger.Addf("WARN", "IPv6 source is 'cmd': the command in %s runs on every sync", store.Path())
+	}
+	syncer.RunLoop(ctx, intervalOverride)
 }
 
 func defaultConfigPath() string {

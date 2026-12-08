@@ -14,6 +14,10 @@ import (
 const (
 	DefaultDNSHEBaseURL      = "https://api005.dnshe.com/index.php?m=domain_hub"
 	DefaultCloudflareAPIBase = "https://api.cloudflare.com/client/v4"
+
+	// MinIntervalSeconds 是同步间隔下限。没有下限时，Web UI 里填 1 秒
+	// 就能把服务商 API 打到限流，热生效反而会变成新的坑。
+	MinIntervalSeconds = 30
 )
 
 type Config struct {
@@ -50,6 +54,10 @@ type Store struct {
 	path string
 	mu   sync.RWMutex
 	cfg  Config
+
+	// changed 在配置保存后收到一次通知，用于让同步循环按新间隔重排定时器。
+	// 容量为 1 且只做非阻塞投递：多次连续保存会合并成一次通知，不会阻塞写入方。
+	changed chan struct{}
 }
 
 func Default() Config {
@@ -78,11 +86,17 @@ func NewStore(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{path: path, cfg: cfg}, nil
+	return &Store{path: path, cfg: cfg, changed: make(chan struct{}, 1)}, nil
 }
 
 func (s *Store) Path() string {
 	return s.path
+}
+
+// Changed 返回配置变更通知通道。目前只有同步循环一个消费者，
+// 若将来需要多处订阅，应改成给每个订阅者分发。
+func (s *Store) Changed() <-chan struct{} {
+	return s.changed
 }
 
 func (s *Store) Get() Config {
@@ -102,7 +116,19 @@ func (s *Store) Save(cfg Config) error {
 	s.mu.Lock()
 	s.cfg = cfg
 	s.mu.Unlock()
+	s.notifyChanged()
 	return nil
+}
+
+// notifyChanged 非阻塞地通知订阅者有新配置；已有未消费的通知时直接丢弃。
+func (s *Store) notifyChanged() {
+	if s.changed == nil {
+		return
+	}
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
 }
 
 func Load(path string) (Config, error) {
@@ -139,8 +165,13 @@ func Save(path string, cfg Config) error {
 }
 
 func (c *Config) Normalize() {
+	// 缺省（0 或负数）仍回到 300 秒的默认值，只有显式填了过小的值才钳到下限，
+	// 避免老配置文件缺字段时行为被悄悄改掉。
 	if c.IntervalSeconds <= 0 {
 		c.IntervalSeconds = 300
+	}
+	if c.IntervalSeconds < MinIntervalSeconds {
+		c.IntervalSeconds = MinIntervalSeconds
 	}
 	if c.TTL <= 0 {
 		c.TTL = 600

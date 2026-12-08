@@ -65,19 +65,38 @@ func (s *Syncer) Snapshot() Status {
 	return cloneStatus(s.status)
 }
 
-func (s *Syncer) RunLoop(ctx context.Context, interval time.Duration) {
+// RunLoop 按配置的间隔周期同步。fixedInterval > 0 时优先使用它（对应 -f 参数），
+// 否则每轮重新读取配置，配置保存后会立即按新间隔重排下一次同步。
+func (s *Syncer) RunLoop(ctx context.Context, fixedInterval time.Duration) {
 	s.RunOnce(ctx, true)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	for {
+		interval := resolveInterval(fixedInterval, s.store.Get().IntervalSeconds)
+		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			s.logs.Addf("INFO", "dnshe-go stopped")
 			return
-		case <-ticker.C:
-			s.RunOnce(ctx, false)
+		case <-s.store.Changed():
+			timer.Stop()
+			s.logs.Addf("INFO", "config changed, sync schedule reset")
+			continue
+		case <-timer.C:
 		}
+		s.RunOnce(ctx, false)
 	}
+}
+
+// resolveInterval 决定本轮等待时长。fixed > 0 表示命令行强制覆盖，
+// 此时忽略配置变更；否则取配置值，兜底 5 分钟。
+func resolveInterval(fixed time.Duration, configSeconds int) time.Duration {
+	if fixed > 0 {
+		return fixed
+	}
+	if configSeconds <= 0 {
+		return 5 * time.Minute
+	}
+	return time.Duration(configSeconds) * time.Second
 }
 
 func (s *Syncer) RunOnce(ctx context.Context, force bool) Status {
