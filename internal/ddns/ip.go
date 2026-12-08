@@ -34,6 +34,14 @@ func ResolveIPv6(ctx context.Context, cfg config.IPConfig) (string, error) {
 	}
 }
 
+// urlResolveAttempts 是单个探测端点的最大尝试次数。
+// 在 OrbStack 这类双栈 NAT 环境里，同一端点会随机从 IPv4 或 IPv6 出口发出，
+// 回显服务因此可能返回 IPv4；重试几次即可拿到 IPv6，而不必改探测客户端。
+const urlResolveAttempts = 5
+
+// urlResolveRetryBase 是重试的基础退避间隔，第 n 次重试等待 n 倍该值。
+const urlResolveRetryBase = 120 * time.Millisecond
+
 func resolveFromURLs(ctx context.Context, urls []string) (string, error) {
 	if len(urls) == 0 {
 		return "", errors.New("no IP URL configured")
@@ -41,12 +49,44 @@ func resolveFromURLs(ctx context.Context, urls []string) (string, error) {
 	client := ipv6HTTPClient()
 	var lastErr error
 	for _, endpoint := range urls {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		ip, err := resolveOneURL(ctx, client, endpoint)
+		if err == nil && ip != "" {
+			return ip, nil
+		}
 		if err != nil {
 			lastErr = err
-			continue
+		} else {
+			lastErr = fmt.Errorf("no IPv6 address in response from %s", endpoint)
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("failed to resolve IP")
+	}
+	return "", lastErr
+}
+
+func resolveOneURL(ctx context.Context, client *http.Client, endpoint string) (string, error) {
+	var lastErr error
+	for attempt := 0; attempt < urlResolveAttempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * urlResolveRetryBase)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return "", ctx.Err()
+			case <-timer.C:
+			}
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return "", err
 		}
 		req.Header.Set("User-Agent", "dnshe-go")
+		// 出口地址在建立连接时决定，复用 keep-alive 连接会一直拿到同一个出口，
+		// 重试就失去意义，所以每次探测都强制断开。
+		req.Close = true
+
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = err
@@ -56,20 +96,20 @@ func resolveFromURLs(ctx context.Context, urls []string) (string, error) {
 		_ = resp.Body.Close()
 		if resp.StatusCode >= 400 {
 			lastErr = fmt.Errorf("%s returned HTTP %d", endpoint, resp.StatusCode)
+			// 4xx 重试没有意义，只有服务端错误或临时故障才重试。
+			if resp.StatusCode < 500 {
+				return "", lastErr
+			}
 			continue
 		}
 		if readErr != nil {
 			lastErr = readErr
 			continue
 		}
-		ip := ExtractIPv6(string(body))
-		if ip != "" {
+		if ip := ExtractIPv6(string(body)); ip != "" {
 			return ip, nil
 		}
 		lastErr = fmt.Errorf("no IPv6 address in response from %s", endpoint)
-	}
-	if lastErr == nil {
-		lastErr = errors.New("failed to resolve IP")
 	}
 	return "", lastErr
 }

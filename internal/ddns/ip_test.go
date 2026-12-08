@@ -155,3 +155,77 @@ func TestIPClientIgnoresProxyEnv(t *testing.T) {
 		t.Fatalf("body 解析 = %q", got)
 	}
 }
+
+// 双栈 NAT 出口会随机返回 IPv4，探测必须重试到拿到 IPv6 为止。
+func TestResolveFromURLsRetriesOnIPv4Response(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls < 3 {
+			_, _ = w.Write([]byte("203.0.113.9\n"))
+			return
+		}
+		_, _ = w.Write([]byte("2001:db8::42\n"))
+	}))
+	defer server.Close()
+
+	ip, err := resolveFromURLs(context.Background(), []string{server.URL})
+	if err != nil {
+		t.Fatalf("重试后应成功，实际报错: %v", err)
+	}
+	if ip != "2001:db8::42" {
+		t.Fatalf("IP = %q, want 2001:db8::42", ip)
+	}
+	if calls != 3 {
+		t.Fatalf("请求次数 = %d, want 3", calls)
+	}
+}
+
+func TestResolveFromURLsGivesUpAfterAttempts(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte("203.0.113.9\n"))
+	}))
+	defer server.Close()
+
+	if _, err := resolveFromURLs(context.Background(), []string{server.URL}); err == nil {
+		t.Fatal("持续返回 IPv4 时应报错")
+	}
+	if calls != urlResolveAttempts {
+		t.Fatalf("请求次数 = %d, want %d", calls, urlResolveAttempts)
+	}
+}
+
+func TestResolveFromURLsNoRetryOnClientError(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, "bad request", http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	if _, err := resolveFromURLs(context.Background(), []string{server.URL}); err == nil {
+		t.Fatal("4xx 应报错")
+	}
+	if calls != 1 {
+		t.Fatalf("4xx 不应重试，请求次数 = %d", calls)
+	}
+}
+
+// 出口地址在连接建立时决定，keep-alive 复用会让重试一直拿到同一个出口。
+func TestResolveFromURLsClosesConnection(t *testing.T) {
+	var sawClose bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawClose = r.Close
+		_, _ = w.Write([]byte("2001:db8::42\n"))
+	}))
+	defer server.Close()
+
+	if _, err := resolveFromURLs(context.Background(), []string{server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if !sawClose {
+		t.Fatal("探测请求应设置 Connection: close，避免重试复用同一出口")
+	}
+}
