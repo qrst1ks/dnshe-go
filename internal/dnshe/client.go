@@ -73,7 +73,7 @@ func (c *Client) EnsureRecord(ctx context.Context, domain string, recordType str
 		return result, err
 	}
 	if subdomainID == 0 {
-		return result, fmt.Errorf("subdomain not found: %s", domain)
+		return result, fmt.Errorf("subdomain not found: %s（请确认该子域名已在 DNSHE 控制台创建，且 API Key 有权限）", domain)
 	}
 
 	record, err := c.FindRecord(ctx, subdomainID, result.RecordType)
@@ -81,7 +81,7 @@ func (c *Client) EnsureRecord(ctx context.Context, domain string, recordType str
 		return result, err
 	}
 	if record.ID == 0 {
-		return result, fmt.Errorf("record not found: %s %s", domain, result.RecordType)
+		return result, fmt.Errorf("record not found: %s %s（DNSHE 不会自动创建记录，请先在控制台为该子域名添加 AAAA 记录）", domain, result.RecordType)
 	}
 	result.RecordID = strconv.Itoa(record.ID)
 	result.OldIP = record.Content

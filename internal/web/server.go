@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"embed"
 	"encoding/json"
 	"html/template"
@@ -184,8 +183,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logs.Addf("INFO", "config saved")
-	go s.syncer.RunOnce(context.Background(), true)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": makePublicConfig(s.store.Get())})
+	started := s.syncer.StartAsync(true)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"sync_started": started,
+		"config":       makePublicConfig(s.store.Get()),
+	})
 }
 
 func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +196,10 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "msg": "method not allowed"})
 		return
 	}
-	go s.syncer.RunOnce(context.Background(), true)
+	if !s.syncer.StartAsync(true) {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "msg": "同步正在进行中，请稍后再试"})
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 

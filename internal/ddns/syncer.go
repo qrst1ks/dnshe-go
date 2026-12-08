@@ -2,6 +2,7 @@ package ddns
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -31,6 +32,19 @@ type providerJob struct {
 	domains []string
 	updater provider.Updater
 }
+
+type updateTask struct {
+	job    providerJob
+	domain string
+}
+
+const (
+	// runTimeout 是单轮同步的总超时。域名多时逐个等 20 秒会把 Running 标志
+	// 占住太久，期间的定时 tick 全部被丢弃。
+	runTimeout = 2 * time.Minute
+	// maxConcurrentUpdates 限制同时在飞的更新请求，避免把服务商 API 打出限流。
+	maxConcurrentUpdates = 4
+)
 
 type Status struct {
 	Running          bool           `json:"running"`
@@ -99,11 +113,27 @@ func resolveInterval(fixed time.Duration, configSeconds int) time.Duration {
 	return time.Duration(configSeconds) * time.Second
 }
 
+// RunOnce 同步一次。已有同步在跑时直接返回当前状态，不会重复执行。
 func (s *Syncer) RunOnce(ctx context.Context, force bool) Status {
 	if !s.tryStart() {
 		s.logs.Addf("WARN", "sync already running")
 		return s.Snapshot()
 	}
+	return s.runOnce(ctx, force)
+}
+
+// StartAsync 在后台启动一次同步，返回是否真的启动了。
+// 调用方可以据此在已有同步时给出明确反馈，而不是静默丢弃请求。
+func (s *Syncer) StartAsync(force bool) bool {
+	if !s.tryStart() {
+		return false
+	}
+	go s.runOnce(context.Background(), force)
+	return true
+}
+
+// runOnce 假定调用方已经通过 tryStart 占位，负责在结束时释放。
+func (s *Syncer) runOnce(ctx context.Context, force bool) Status {
 	started := time.Now()
 	status := Status{
 		Running:          true,
@@ -150,14 +180,9 @@ func (s *Syncer) RunOnce(ctx context.Context, force bool) Status {
 	}
 
 	s.logs.Addf("INFO", "sync started")
-	jobsOK := true
-	for _, job := range jobs {
-		ok, jobProblems := s.runIPv6(ctx, job, cfg.TTL, ip, &status)
-		if !ok {
-			jobsOK = false
-			problems = append(problems, jobProblems...)
-		}
-	}
+	results, jobProblems, jobsOK := s.runUpdates(ctx, jobs, cfg.TTL, ip)
+	status.Results = results
+	problems = append(problems, jobProblems...)
 	if jobsOK {
 		s.cache["AAAA"] = ip
 	}
@@ -208,42 +233,97 @@ func buildProviderJobs(cfg config.Config) ([]providerJob, []string) {
 	return jobs, problems
 }
 
-func (s *Syncer) runIPv6(ctx context.Context, job providerJob, ttl int, ip string, status *Status) (bool, []string) {
-	const recordType = "AAAA"
-	ok := true
-	var problems []string
+// runUpdates 并发更新所有域名，并给整轮同步加一个总超时。
+// 每个任务只写自己下标的结果，因此不需要额外加锁。
+func (s *Syncer) runUpdates(ctx context.Context, jobs []providerJob, ttl int, ip string) ([]RecordResult, []string, bool) {
+	runCtx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
 
-	for _, domain := range job.domains {
-		result, err := job.updater.EnsureRecord(ctx, domain, recordType, ip, ttl)
-		record := RecordResult{
-			Time:       time.Now().Format(time.RFC3339),
-			Provider:   job.name,
-			Domain:     domain,
-			RecordType: recordType,
-			IP:         ip,
-			OldIP:      result.OldIP,
-			RecordID:   result.RecordID,
-			Status:     result.Status,
+	var tasks []updateTask
+	for _, job := range jobs {
+		for _, domain := range job.domains {
+			tasks = append(tasks, updateTask{job: job, domain: domain})
 		}
-		if err != nil {
-			ok = false
-			record.Status = "failed"
-			record.Message = err.Error()
-			problems = append(problems, fmt.Sprintf("%s %s (%s) failed: %v", domain, recordType, job.name, err))
-			s.logs.Addf("ERROR", "update %s %s via %s failed: %v", domain, recordType, job.name, err)
-		} else {
-			switch result.Status {
-			case provider.StatusUpdated:
-				s.logs.Addf("INFO", "updated %s %s via %s: %s -> %s", domain, recordType, job.name, maskIP(result.OldIP), maskIP(ip))
-			case provider.StatusCreated:
-				s.logs.Addf("INFO", "created %s %s via %s: %s", domain, recordType, job.name, maskIP(ip))
-			default:
-				s.logs.Addf("INFO", "unchanged %s %s via %s: %s", domain, recordType, job.name, maskIP(ip))
-			}
-		}
-		status.Results = append(status.Results, record)
 	}
-	return ok, problems
+
+	results := make([]RecordResult, len(tasks))
+	messages := make([]string, len(tasks))
+	failures := make([]bool, len(tasks))
+
+	sem := make(chan struct{}, maxConcurrentUpdates)
+	var wg sync.WaitGroup
+	for i, task := range tasks {
+		wg.Add(1)
+		go func(i int, task updateTask) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-runCtx.Done():
+				results[i], messages[i], failures[i] = failureRecord(task, runCtx.Err())
+				return
+			}
+			results[i], messages[i], failures[i] = s.updateOne(runCtx, task, ttl, ip)
+		}(i, task)
+	}
+	wg.Wait()
+
+	ok := true
+	problems := make([]string, 0, len(tasks))
+	for i := range tasks {
+		if failures[i] {
+			ok = false
+		}
+		if messages[i] != "" {
+			problems = append(problems, messages[i])
+		}
+	}
+	return results, problems, ok
+}
+
+func (s *Syncer) updateOne(ctx context.Context, task updateTask, ttl int, ip string) (RecordResult, string, bool) {
+	const recordType = "AAAA"
+	result, err := task.job.updater.EnsureRecord(ctx, task.domain, recordType, ip, ttl)
+	record := RecordResult{
+		Time:       time.Now().Format(time.RFC3339),
+		Provider:   task.job.name,
+		Domain:     task.domain,
+		RecordType: recordType,
+		IP:         ip,
+		OldIP:      result.OldIP,
+		RecordID:   result.RecordID,
+		Status:     result.Status,
+	}
+	if err != nil {
+		record.Status = "failed"
+		record.Message = err.Error()
+		s.logs.Addf("ERROR", "update %s %s via %s failed: %v", task.domain, recordType, task.job.name, err)
+		return record, fmt.Sprintf("%s %s (%s) failed: %v", task.domain, recordType, task.job.name, err), true
+	}
+	switch result.Status {
+	case provider.StatusUpdated:
+		s.logs.Addf("INFO", "updated %s %s via %s: %s -> %s", task.domain, recordType, task.job.name, maskIP(result.OldIP), maskIP(ip))
+	case provider.StatusCreated:
+		s.logs.Addf("INFO", "created %s %s via %s: %s", task.domain, recordType, task.job.name, maskIP(ip))
+	default:
+		s.logs.Addf("INFO", "unchanged %s %s via %s: %s", task.domain, recordType, task.job.name, maskIP(ip))
+	}
+	return record, "", false
+}
+
+func failureRecord(task updateTask, err error) (RecordResult, string, bool) {
+	if err == nil {
+		err = errors.New("canceled")
+	}
+	record := RecordResult{
+		Time:       time.Now().Format(time.RFC3339),
+		Provider:   task.job.name,
+		Domain:     task.domain,
+		RecordType: "AAAA",
+		Status:     "failed",
+		Message:    err.Error(),
+	}
+	return record, fmt.Sprintf("%s AAAA (%s) failed: %v", task.domain, task.job.name, err), true
 }
 
 func (s *Syncer) tryStart() bool {

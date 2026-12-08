@@ -2,14 +2,17 @@ package ddns
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +90,7 @@ func resolveFromInterface(name string) (string, error) {
 		}
 	}
 
+	var candidates []string
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -101,14 +105,66 @@ func resolveFromInterface(name string) (string, error) {
 				continue
 			}
 			if ip.To4() == nil {
-				return ip.String(), nil
+				candidates = append(candidates, ip.String())
 			}
 		}
 	}
-	if name != "" {
-		return "", fmt.Errorf("no IPv6 address found on interface %s", name)
+
+	if len(candidates) == 0 {
+		if name != "" {
+			return "", fmt.Errorf("no IPv6 address found on interface %s", name)
+		}
+		return "", errors.New("no IPv6 address found on active interfaces")
 	}
-	return "", errors.New("no IPv6 address found on active interfaces")
+
+	// 开启隐私扩展（SLAAC temporary）的机器上，网卡会同时挂多个地址并周期性轮换，
+	// 直接取"第一个"会让 AAAA 记录反复变更。优先挑内核标记为稳定的地址。
+	if stable := stableIPv6Addrs(); len(stable) > 0 {
+		for _, candidate := range candidates {
+			if stable[candidate] {
+				return candidate, nil
+			}
+		}
+	}
+	return candidates[0], nil
+}
+
+// stableIPv6Addrs 返回内核标记为可长期使用的 IPv6 地址集合。
+// 目前只在 Linux 上通过 /proc/net/if_inet6 取到该信息，其他平台返回 nil，
+// 调用方会回退到接口返回的顺序。
+func stableIPv6Addrs() map[string]bool {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	body, err := os.ReadFile("/proc/net/if_inet6")
+	if err != nil {
+		return nil
+	}
+	// temporary / optimistic / dadfailed / anycast / deprecated / tentative
+	const unstableFlags = 0x01 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40
+	stable := make(map[string]bool, 8)
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		raw, err := hex.DecodeString(fields[0])
+		if err != nil || len(raw) != 16 {
+			continue
+		}
+		flags, err := strconv.ParseUint(fields[4], 16, 32)
+		if err != nil {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(raw)
+		if !ok {
+			continue
+		}
+		if flags&unstableFlags == 0 {
+			stable[addr.String()] = true
+		}
+	}
+	return stable
 }
 
 func resolveFromCommand(ctx context.Context, command string) (string, error) {

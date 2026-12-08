@@ -120,3 +120,27 @@ func TestHandleConfigRejectsNoProvider(t *testing.T) {
 		t.Fatal("expected validation problems in response")
 	}
 }
+
+// 同步进行中再次点击「立即同步」应明确返回 409，而不是静默丢弃请求。
+func TestHandleRunReturnsConflictWhenBusy(t *testing.T) {
+	srv, store := newTestServer(t)
+
+	cfg := config.Default()
+	cfg.IPv6.Source = "cmd"
+	cfg.IPv6.Command = "sleep 1; echo 2001:db8::5"
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	first := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(first, httptest.NewRequest(http.MethodPost, "/api/run", nil))
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("first status = %d, want 202", first.Code)
+	}
+
+	second := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/api/run", nil))
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second status = %d, want 409, body = %s", second.Code, second.Body.String())
+	}
+}
