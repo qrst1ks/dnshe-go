@@ -116,18 +116,20 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			return
 		}
 
+		// 先判跨站，再判口令。这样同一个跨站请求无论有没有配置口令都稳定
+		// 返回 403，不会因为开了鉴权就变成 401，审计和排查都更直观。
+		// 浏览器的跨站表单提交一定会带上 Origin 或 Sec-Fetch-Site，
+		// 这一步可以挡住 CSRF；curl 之类没有这些头，照常放行。
+		if isMutating(r.Method) && strings.HasPrefix(r.URL.Path, "/api/") && !sameOrigin(r) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "msg": "拒绝跨站请求"})
+			return
+		}
+
 		if strings.HasPrefix(r.URL.Path, "/api/") && !s.authorized(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"ok":  false,
 				"msg": "需要访问口令，请用启动时配置的 -token 打开 /?token=你的口令",
 			})
-			return
-		}
-
-		// 变更类请求必须同源。浏览器的跨站表单提交一定会带上 Origin 或
-		// Sec-Fetch-Site，这一步可以挡住 CSRF；curl 之类没有这些头，照常放行。
-		if isMutating(r.Method) && strings.HasPrefix(r.URL.Path, "/api/") && !sameOrigin(r) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "msg": "拒绝跨站请求"})
 			return
 		}
 

@@ -281,3 +281,29 @@ func TestCheckBaseURL(t *testing.T) {
 		}
 	}
 }
+
+// 跨站请求无论是否配置口令都返回 403，不因鉴权开启而变成 401。
+func TestGuardRejectsCrossSiteBeforeAuth(t *testing.T) {
+	srv, _ := newTestServerWithToken(t, "s3cret")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewBufferString("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403（跨站应优先于鉴权判定）", rec.Code)
+	}
+
+	// 同源但没口令，仍应是 401。
+	req = httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewBufferString("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://example.com")
+	req.Host = "example.com"
+	rec = httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
