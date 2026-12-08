@@ -15,12 +15,17 @@ import (
 
 func newTestServer(t *testing.T) (*Server, *config.Store) {
 	t.Helper()
+	return newTestServerWithToken(t, "")
+}
+
+func newTestServerWithToken(t *testing.T, token string) (*Server, *config.Store) {
+	t.Helper()
 	store, err := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	logs := logbuf.New(20)
-	return NewServer("127.0.0.1:0", store, ddns.NewSyncer(store, logs), logs), store
+	return NewServer("127.0.0.1:0", store, ddns.NewSyncer(store, logs), logs, token), store
 }
 
 func postConfig(t *testing.T, srv *Server, cfg config.Config) *httptest.ResponseRecorder {
@@ -142,5 +147,137 @@ func TestHandleRunReturnsConflictWhenBusy(t *testing.T) {
 	srv.Handler.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/api/run", nil))
 	if second.Code != http.StatusConflict {
 		t.Fatalf("second status = %d, want 409, body = %s", second.Code, second.Body.String())
+	}
+}
+
+// 跨站表单提交一定带外站 Origin，必须在进入业务逻辑前就拒绝。
+func TestGuardRejectsCrossSiteRequest(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	body, err := json.Marshal(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGuardRejectsSameSiteSubdomain(t *testing.T) {
+	srv, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/run", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-site")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+}
+
+// 非 JSON 的 Content-Type 直接拒绝，堵住 text/plain 表单体。
+func TestHandleConfigRejectsNonJSONContentType(t *testing.T) {
+	srv, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewBufferString("{}"))
+	req.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("status = %d, want 415", rec.Code)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	srv, _ := newTestServer(t)
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	for _, header := range []string{"Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"} {
+		if rec.Header().Get(header) == "" {
+			t.Errorf("缺少安全响应头 %s", header)
+		}
+	}
+}
+
+func TestTokenAuth(t *testing.T) {
+	srv, _ := newTestServerWithToken(t, "s3cret")
+
+	// 未带凭据
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: status = %d, want 401", rec.Code)
+	}
+
+	// Bearer
+	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rec = httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bearer: status = %d, want 200", rec.Code)
+	}
+
+	// /?token= 换 Cookie
+	rec = httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?token=s3cret", nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("token entry: status = %d, want 303", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 || cookies[0].Name != tokenCookieName {
+		t.Fatalf("expected token cookie, got %#v", cookies)
+	}
+	if !cookies[0].HttpOnly {
+		t.Fatal("cookie 应为 HttpOnly")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req.AddCookie(cookies[0])
+	rec = httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cookie: status = %d, want 200", rec.Code)
+	}
+}
+
+func TestTokenEntryRejectsWrongToken(t *testing.T) {
+	srv, _ := newTestServerWithToken(t, "s3cret")
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?token=wrong", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("口令错误时不应下发 Cookie")
+	}
+}
+
+func TestCheckBaseURL(t *testing.T) {
+	cases := []struct {
+		url string
+		ok  bool
+	}{
+		{"https://api.cloudflare.com/client/v4", true},
+		{"http://127.0.0.1:8080/api", true},
+		{"http://localhost:8080/api", true},
+		{"http://api.cloudflare.com/client/v4", false},
+		{"ftp://api.cloudflare.com", false},
+		{"https://user:pass@api.cloudflare.com", false},
+		{"", true},
+	}
+	for _, tc := range cases {
+		problem := checkBaseURL("Cloudflare", tc.url)
+		if tc.ok && problem != "" {
+			t.Errorf("%q 应通过校验，得到 %q", tc.url, problem)
+		}
+		if !tc.ok && problem == "" {
+			t.Errorf("%q 应被拒绝", tc.url)
+		}
 	}
 }

@@ -35,7 +35,15 @@
 - 默认同步间隔为 300 秒。
 - 默认 TTL 为 600。
 
-> **安全提示**：Web UI 没有登录鉴权，并且可以查看完整 API 密钥。仅推荐在本机使用，不建议开放到公网或不可信局域网。如需远程访问，请使用 SSH 隧道，或带 TLS 和身份认证的反向代理；因开放网络访问产生的风险由使用者自行承担。
+> **安全提示**：Web UI 默认没有登录鉴权，并且可以查看完整 API 密钥，仅推荐在本机使用，不建议开放到公网或不可信局域网。服务已内置跨站请求拦截（校验 `Content-Type`、`Origin` 与 `Sec-Fetch-Site`），浏览器里的其他网页无法代替你提交配置。
+>
+> 如需从其他设备访问，请用 `-token` 启动启用口令鉴权：
+>
+> ```bash
+> ./dnshe-go -token 你的口令
+> ```
+>
+> 启动后访问 `http://127.0.0.1:9999/?token=你的口令`，浏览器会自动换取 Cookie。也可以设置环境变量 `WEB_TOKEN`，或直接用 `Authorization: Bearer 你的口令` 调用接口。更稳妥的远程访问方式仍是 SSH 隧道，或带 TLS 和身份认证的反向代理。
 
 ## Docker 部署
 
@@ -184,8 +192,11 @@ IPv6 获取方式支持：
 | `DNSHE_API_BASE_URL` | DNSHE API 地址，一般无需修改 |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API Token |
 | `CLOUDFLARE_API_BASE_URL` | Cloudflare API 地址，一般无需修改 |
+| `WEB_TOKEN` | Web UI 访问口令，留空表示不启用鉴权 |
 
 环境变量只覆盖凭据和 API 地址，是否启用服务商仍以 Web UI 或配置文件中的 `enable` 为准。
+
+API 地址必须是 `https://`（本机回环地址可用 `http://` 方便调试），避免密钥以明文经过网络。
 
 ## 常见问题
 

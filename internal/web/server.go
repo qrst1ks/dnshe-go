@@ -1,11 +1,13 @@
 package web
 
 import (
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"html/template"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,12 +19,16 @@ import (
 //go:embed assets/*
 var webAssets embed.FS
 
+const tokenCookieName = "dnshe_go_token"
+
 type Server struct {
 	http.Server
 	store  *config.Store
 	syncer *ddns.Syncer
 	logs   *logbuf.Buffer
 	tmpl   *template.Template
+	// token 为空表示不启用口令鉴权（默认仅监听回环地址的用法）。
+	token string
 }
 
 type publicConfig struct {
@@ -61,12 +67,13 @@ type netInterfaceInfo struct {
 	Addresses []string `json:"addresses"`
 }
 
-func NewServer(listen string, store *config.Store, syncer *ddns.Syncer, logs *logbuf.Buffer) *Server {
+func NewServer(listen string, store *config.Store, syncer *ddns.Syncer, logs *logbuf.Buffer, token string) *Server {
 	s := &Server{
 		store:  store,
 		syncer: syncer,
 		logs:   logs,
 		tmpl:   template.Must(template.ParseFS(webAssets, "assets/index.html")),
+		token:  strings.TrimSpace(token),
 	}
 	mux := http.NewServeMux()
 	assets := http.FileServer(http.FS(webAssets))
@@ -90,13 +97,126 @@ func NewServer(listen string, store *config.Store, syncer *ddns.Syncer, logs *lo
 	mux.HandleFunc("/healthz", s.handleHealth)
 	s.Server = http.Server{
 		Addr:              listen,
-		Handler:           mux,
+		Handler:           s.guard(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	return s
+}
+
+// guard 在路由前统一处理安全响应头、可选口令鉴权和跨站请求拦截。
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
+
+		// 一次性入口：/?token=xxx 写入 HttpOnly Cookie 后跳转，方便浏览器使用。
+		if s.handleTokenEntry(w, r) {
+			return
+		}
+
+		if strings.HasPrefix(r.URL.Path, "/api/") && !s.authorized(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"ok":  false,
+				"msg": "需要访问口令，请用启动时配置的 -token 打开 /?token=你的口令",
+			})
+			return
+		}
+
+		// 变更类请求必须同源。浏览器的跨站表单提交一定会带上 Origin 或
+		// Sec-Fetch-Site，这一步可以挡住 CSRF；curl 之类没有这些头，照常放行。
+		if isMutating(r.Method) && strings.HasPrefix(r.URL.Path, "/api/") && !sameOrigin(r) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "msg": "拒绝跨站请求"})
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func setSecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	// 页面里只有一段内联的主题初始化脚本，因此 script-src 仍需 unsafe-inline；
+	// 其余来源一律限制在同源，避免被注入外部脚本。
+	h.Set("Content-Security-Policy",
+		"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "+
+			"script-src 'self' 'unsafe-inline'; connect-src 'self'; "+
+			"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+}
+
+func isMutating(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	default:
+		return true
+	}
+}
+
+// sameOrigin 判断请求是否来自本服务自己的页面。
+func sameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return true
+	case "cross-site", "same-site":
+		return false
+	}
+	for _, header := range []string{"Origin", "Referer"} {
+		raw := strings.TrimSpace(r.Header.Get(header))
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			return false
+		}
+		return strings.EqualFold(u.Host, r.Host)
+	}
+	return true
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	if s.token == "" {
+		return true
+	}
+	if value := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); value != "" {
+		return secureEqual(value, s.token)
+	}
+	if cookie, err := r.Cookie(tokenCookieName); err == nil {
+		return secureEqual(cookie.Value, s.token)
+	}
+	return false
+}
+
+func (s *Server) handleTokenEntry(w http.ResponseWriter, r *http.Request) bool {
+	if s.token == "" || r.URL.Path != "/" {
+		return false
+	}
+	provided := r.URL.Query().Get("token")
+	if provided == "" {
+		return false
+	}
+	if !secureEqual(provided, s.token) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "msg": "口令不正确"})
+		return true
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     tokenCookieName,
+		Value:    s.token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+	return true
+}
+
+func secureEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 func (s *Server) handleInterfaces(w http.ResponseWriter, r *http.Request) {
@@ -170,6 +290,11 @@ func (s *Server) handleSecret(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "msg": "method not allowed"})
+		return
+	}
+	// 只接受 JSON。跨站表单能构造出合法的 JSON 体，但设不了这个 Content-Type。
+	if contentType := r.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{"ok": false, "msg": "Content-Type 必须是 application/json"})
 		return
 	}
 	var next config.Config
@@ -303,7 +428,51 @@ func validateConfig(cfg config.Config) []string {
 	case "interface":
 		// 网卡名允许为空，表示自动选择活动网卡。
 	}
+	if problem := checkBaseURL("DNSHE", cfg.DNSHE.APIBaseURL); problem != "" {
+		problems = append(problems, problem)
+	}
+	if problem := checkBaseURL("Cloudflare", cfg.Cloudflare.APIBaseURL); problem != "" {
+		problems = append(problems, problem)
+	}
 	return problems
+}
+
+// checkBaseURL 限制 API 地址只能是 https（回环地址可用 http 方便本地调试）。
+// 凭据是随请求头发出去的，允许明文 http 等于把密钥放在链路上裸奔。
+func checkBaseURL(name, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return name + " API 地址格式不正确"
+	}
+	if u.User != nil {
+		return name + " API 地址不允许包含用户名密码"
+	}
+	if u.Hostname() == "" {
+		return name + " API 地址缺少主机名"
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return ""
+	case "http":
+		if isLoopbackHost(u.Hostname()) {
+			return ""
+		}
+		return name + " API 地址必须使用 https（仅本机回环地址可用 http）"
+	default:
+		return name + " API 地址必须以 http(s):// 开头"
+	}
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func listIPv6Interfaces() []netInterfaceInfo {

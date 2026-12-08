@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -31,6 +32,7 @@ func main() {
 	intervalOverrideSeconds := flag.Int("f", 0, "override update frequency in seconds")
 	noWeb := flag.Bool("noweb", false, "disable web server")
 	once := flag.Bool("once", false, "run sync once and exit")
+	token := flag.String("token", os.Getenv("WEB_TOKEN"), "access token for the web UI (optional)")
 	flag.Parse()
 
 	if *versionFlag {
@@ -61,7 +63,13 @@ func main() {
 	}
 
 	if !*noWeb {
-		server := web.NewServer(*listen, store, syncer, logger)
+		server := web.NewServer(*listen, store, syncer, logger, *token)
+		webURL := "http://" + displayListen(*listen)
+		if t := strings.TrimSpace(*token); t != "" {
+			// 双击启动时把口令带进 URL，浏览器会自动换成 Cookie，无需手工输入。
+			webURL += "/?token=" + url.QueryEscape(t)
+			logger.Addf("INFO", "web UI 已启用口令鉴权，访问地址附带一次性 token")
+		}
 		go func() {
 			logger.Addf("INFO", "web server listening on http://%s", displayListen(*listen))
 			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -72,7 +80,7 @@ func main() {
 		if launchedByDoubleClick() {
 			go func() {
 				time.Sleep(500 * time.Millisecond)
-				if err := openBrowser("http://" + displayListen(*listen)); err != nil {
+				if err := openBrowser(webURL); err != nil {
 					logger.Addf("WARN", "open browser failed: %v", err)
 				}
 			}()
